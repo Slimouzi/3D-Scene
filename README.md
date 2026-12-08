@@ -137,6 +137,21 @@ THETA_GSPLAT_GPU=1 .venv-gsplat/bin/python -m unittest -v tests.test_gsplat_loss
   --prep Output/runs/salon-gsplat-006 --config configs/gsplat-l4-short.json
 ```
 
+## VEI-01 : erreurs près du raccord des deux objectifs (CPU, lecture seule)
+
+Question de la [veille du 8 décembre](<R&D/04_Veille_2026-12-08.md>) : les erreurs sont-elles plus fortes près de la ligne où la Z1 raccorde ses deux fisheyes ? L’outil lit une préparation gsplat, et éventuellement une inspection v2 existante. Il n’ouvre pas le test et ne modifie rien. Il écrit dans `<prep>/inspection/stitch_seam/attempt-NNN/` : `stitch_seam.md`, `stitch_seam.json` et `overlays/`.
+
+```sh
+# VM, environnement CPU, au commit publié
+.venv-sfm/bin/python -m theta_pipeline.stitch_seam --prep Output/runs/salon-gsplat-009 \
+  --inspection Output/runs/salon-gsplat-009/inspection/<config>-<checkpoint>-v2
+```
+
+- Hypothèse : le raccord est le grand cercle orthogonal à l’axe des objectifs, soit les méridiens ±90° (`--seam-yaw 0`). Il passe par le zénith et le nadir. Les superpositions `overlays/<panorama>.jpg` le tracent en magenta sur les faces d’horizon : les regarder avant de lire les tableaux.
+- Résidus SfM des caméras train et validation, en minutes d’arc, par tranche de distance au raccord (0–5°, 5–15°, 15–45°, > 45°). Ils sont donnés pour toutes les latitudes et pour la bande d’horizon (|latitude| < 35°), ainsi que pour les objets proches et lointains (coupure à la médiane des profondeurs).
+- Erreur de rendu des faces de validation de l’inspection (modèle complet), chaque direction comptée une fois.
+- Contrôle : le même contraste est calculé pour 36 lacets candidats. Le raccord supposé n’est soutenu que si son rang est faible. Aucun seuil.
+
 ## Reproduire l’audit
 
 Utiliser Python avec Pillow ≥ 10.1 et NumPy, puis depuis la racine du projet :
