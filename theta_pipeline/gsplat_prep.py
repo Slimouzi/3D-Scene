@@ -11,7 +11,7 @@ done here, verified and hashed. Nothing from validation/test enters training inp
   with the conservative four-pixel rule (an excluded source pixel zeroes the weight).
 
 Limitation, declared in every manifest: camera poses and point positions come from the
-joint masked SfM of all 13 panoramas, so held-out stations took part in their estimation.
+joint masked SfM of all panoramas, so held-out stations took part in their estimation.
 """
 import shutil
 from pathlib import Path
@@ -23,8 +23,11 @@ from .segmentation.provenance import git_commit
 from .storage import digest, now, read, write
 
 STAGES = ('import_split', 'gsplat_prepare')
-LIMITATION = ('Camera poses and initial point positions come from the joint masked SfM of all '
-              '13 panoramas: validation and test stations took part in their estimation.')
+
+
+def limitation(count):
+    return ('Camera poses and initial point positions come from the joint masked SfM of all '
+            f'{count} panoramas: validation and test stations took part in their estimation.')
 
 
 def verified_source(source, stages):
@@ -233,7 +236,7 @@ def gsplat_prepare(run):
                    'heldout_observations_ignored': colors['heldout_observations_ignored'],
                    'train_images_read': len(images.read)},
         'files': {str(p.relative_to(output)): digest(p) for p in outputs},
-        'protocol': {**auto05.PROTOCOL,
+        'protocol': {**auto05.protocol(auto05.panorama_count(record)),
                      'initialization': 'eligible SfM points; colors recomputed here from train views only'},
-        'limitation': LIMITATION, 'git_commit': git_commit(), 'created_at': now()})
+        'limitation': limitation(auto05.panorama_count(record)), 'git_commit': git_commit(), 'created_at': now()})
     return outputs + [manifest]

@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from theta_pipeline import gsplat_compare
 from theta_pipeline.gsplat_preflight import TRAINING_MODULES, code_differences
+from theta_pipeline.segmentation.provenance import code_digests
 from theta_pipeline.gsplat_train import densification_schedule
 from theta_pipeline.storage import write
 
@@ -70,6 +71,16 @@ class PreflightCodeRuleTests(unittest.TestCase):
             self.assertEqual(code_differences(prep, changed)['preparation'], [module])
         self.assertNotIn('gsplat_prep.py', TRAINING_MODULES)
         self.assertNotIn('split.py', TRAINING_MODULES)
+
+    def test_every_module_is_classified(self):
+        # A new module is preparation code by default and blocks training on existing
+        # preparations: list it here, or in TRAINING_MODULES if it only trains or analyses.
+        preparation = {'__init__.py', '__main__.py', 'geometry.py', 'gsplat_prep.py', 'split.py',
+                       'stages.py', 'storage.py', 'segmentation/__init__.py', 'segmentation/__main__.py',
+                       'segmentation/environment.py', 'segmentation/faces.py', 'segmentation/fusion.py',
+                       'segmentation/provenance.py', 'segmentation/sam3_segmenter.py'}
+        self.assertFalse(preparation & TRAINING_MODULES)
+        self.assertEqual(set(code_digests()), preparation | TRAINING_MODULES)
 
 
 @unittest.skipUnless(torch, 'torch is not installed in this environment')

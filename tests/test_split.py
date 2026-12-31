@@ -117,6 +117,14 @@ class SplitTests(unittest.TestCase):
         recorded = {rel: 'd' * 64 for _, rel in images} | {rel: 'd' * 64 for rel in masks.values()}
         return split.train_inputs(self.sets, views(CENTERS), tracks, 'sfm-run', 'sem-run', root, recorded)
 
+    def test_declared_panorama_count_follows_the_scene(self):
+        ids = sorted(CENTERS)[:11]
+        sets = {'train': ids[:8], 'validation': ids[8:10], 'test': ids[10:]}
+        inputs = split.train_inputs(sets, views(ids), {1: ids[:1]}, 'sfm-run', 'sem-run', Path('/runs'), {})
+        self.assertIn('all 11 panoramas', inputs['init_points']['positions'])
+        self.assertEqual(split.panorama_count(sets), 11)
+        self.assertIn('all 11 panoramas', split.protocol(11)['poses'])
+
     def separation(self, inputs, tracks):
         return {c['name']: c['result'] for c in
                 split.separation_checks(self.sets, inputs, views(CENTERS), tracks, 'sfm-run', 'sem-run')}

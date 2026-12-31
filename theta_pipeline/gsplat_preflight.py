@@ -128,7 +128,7 @@ def verify_prep(prep):
 TRAINING_MODULES = {'gsplat_train.py', 'gsplat_preflight.py', 'gsplat_inspect.py', 'gsplat_compare.py',
                     'gsplat_divergence.py', 'gsplat_sheet.py', 'gsplat_camera_check.py',
                     'gsplat_checkpoint_diag.py', 'gsplat_clean.py',
-                    'gsplat_render_compare.py'}
+                    'gsplat_render_compare.py', 'stitch_seam.py'}
 
 
 def code_differences(prep_code, current):

@@ -349,6 +349,11 @@ def file_record(output_root, rel, recorded):
     return {'path': rel, 'resolved': str((output_root / rel).resolve()), 'sha256': recorded.get(rel)}
 
 
+def panorama_count(sets):
+    """Stations of the joint SfM: a valid partition covers all of them exactly once."""
+    return sum(len(sets.get(name) or []) for name in SETS)
+
+
 def train_inputs(sets, views, tracks, sfm_run, semantic_run, output_root, recorded):
     images, masks = expected_train_files(sets, views, sfm_run, semantic_run)
     excluded = heldout_only_points(tracks, sets['train'])
@@ -361,7 +366,7 @@ def train_inputs(sets, views, tracks, sfm_run, semantic_run, output_root, record
                 'eligible_point_ids': sorted(set(tracks) - set(excluded)),
                 'excluded_heldout_only_point_ids': excluded,
                 'empty_policy': 'an empty eligible set is FAIL: no random or untraceable initialization',
-                'positions': 'triangulated by the masked SfM with all 13 panoramas: held-out '
+                'positions': f'triangulated by the masked SfM with all {panorama_count(sets)} panoramas: held-out '
                              'stations contributed to camera and point estimation (transductive)',
                 'colors': 'NOT YET RECOMPUTED. The gsplat adapter must recompute colors from train '
                           'observations only, and test it, before claiming color separation.'}}
@@ -549,7 +554,7 @@ def auto_split(run):
                        'rejected' if 'FAIL' in results else 'unknown')
     split['frozen_at'] = now() if split['status'] == 'frozen' else None
     split['checks'] = checks
-    split['protocol'] = PROTOCOL
+    split['protocol'] = protocol(len(expected))
     path = run.path / 'split.json'
     write(path, split)
     layout = run.path / 'split_layout.png'
@@ -557,9 +562,15 @@ def auto_split(run):
     return [path, inputs_path, layout]
 
 
-PROTOCOL = {
-    'poses': 'Camera poses come from the masked SfM run on all 13 panoramas: validation and '
-             'test stations took part in camera and point estimation (transductive poses).',
+def protocol(count):
+    """Evaluation protocol of a split whose joint SfM used `count` panoramas."""
+    return {
+        'poses': f'Camera poses come from the masked SfM run on all {count} panoramas: validation and '
+                 'test stations took part in camera and point estimation (transductive poses).',
+        **PROTOCOL_RULES}
+
+
+PROTOCOL_RULES = {
     'training_losses': 'train panoramas only; no validation or test image in any loss',
     'initialization': 'SfM points with at least one train observation; points seen only from '
                       'validation/test are excluded; colors to be recomputed from train views by the '
@@ -626,7 +637,7 @@ def split_gates(run):
                                     'evaluated': granted['evaluated_training'] == 'PASS'},
                  'j1_passed': quality['j1_passed'],
                  'unknown_policy': 'No UNKNOWN permission is accepted as PASS',
-                 'exploratory_definition': 'may use all 13 panoramas; no held-out metric may be reported',
+                 'exploratory_definition': f'may use all {len(expected)} panoramas; no held-out metric may be reported',
                  'evaluated_definition': 'frozen AUTO-05 partition; train-only losses and initialization',
                  'pending_before_training': [
                      'training launcher must call split.verify_train_files again before reading inputs',
@@ -663,7 +674,7 @@ def split_report(run):
     lines += [f"- j1_passed : {gates['j1_passed']} (non modifié)", '', '## Protocole d’évaluation', '']
     lines += [f'- {k} : {v}' for k, v in split['protocol'].items()]
     lines += ['', '## Limites restantes', '',
-              '- Les poses des vues réservées proviennent du SfM conjoint sur les 13 panoramas.',
+              f'- Les poses des vues réservées proviennent du SfM conjoint sur les {len(run.sources)} panoramas.',
               '- Positions des points d’initialisation triangulées avec toutes les vues ; couleurs à '
               'recalculer depuis l’entraînement seul.',
               '- Échelle arbitraire, repère non aligné sur la verticale ; distances relatives seulement.',

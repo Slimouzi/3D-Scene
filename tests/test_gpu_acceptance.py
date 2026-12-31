@@ -1,6 +1,6 @@
-"""Real GPU acceptance, run on the GPU VM after the R0010004 trial:
+"""Real GPU acceptance, run on the GPU VM after the trial of the run's trial panorama:
 
-    THETA_GPU_RUN=Output/runs/salon-sam3-001 .venv-gpu/bin/python -m unittest -v tests.test_gpu_acceptance
+    THETA_GPU_RUN=Output/runs/<run-id> .venv-gpu/bin/python -m unittest -v tests.test_gpu_acceptance
 
 Skipped entirely without THETA_GPU_RUN. With it, every requirement must hold: nothing is
 skipped and no fallback is accepted. Run this module alone: the other test modules need
@@ -49,7 +49,8 @@ class GpuAcceptance(unittest.TestCase):
 
     def test_trial_pass(self):
         gate = read(self.trial / 'trial_gate.json')
-        self.assertEqual(gate['panorama_id'], 'R0010004')
+        faces = read(self.run_dir / 'segmentation/faces.json')
+        self.assertEqual(gate['panorama_id'], faces['trial_panorama'])
         self.assertEqual(gate['decision'], 'PASS', gate.get('gates'))
 
     def test_semantic_masks_present(self):
