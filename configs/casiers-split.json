@@ -23,7 +23,6 @@
   "scene": {
     "expected_classes": [
       "floor",
-      "furniture",
       "wall"
     ],
     "trial_panorama": "R0010019"

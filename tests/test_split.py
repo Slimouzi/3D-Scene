@@ -424,7 +424,7 @@ class ExtendValidationTests(unittest.TestCase):
         self.assertEqual(split.parameters(c)['test_fraction'], split.DEFAULTS['test_fraction'])
         for name in ('casiers-sam3', 'casiers-masked', 'casiers-split'):
             scene = json.loads((root / f'{name}.json').read_text())['scene']
-            self.assertEqual(scene, {'expected_classes': ['floor', 'furniture', 'wall'],
+            self.assertEqual(scene, {'expected_classes': ['floor', 'wall'],
                                      'trial_panorama': 'R0010019'})
         stations = (root / 'casiers-statique.inputs.sha256').read_text().split()[1::2]
         self.assertEqual(len(stations), 11)

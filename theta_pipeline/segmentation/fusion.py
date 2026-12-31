@@ -503,7 +503,10 @@ def declared_group_gates(m, settings, t):
 
     Declared glass: no detection proves nothing (UNKNOWN). Declared mirror: projection
     consistency is required when a mirror is seen. Undeclared group: absence passes;
-    a detection passes with a note, since its validated pixels are masked anyway.
+    a detection passes this gate with a note, since its validated pixels are masked anyway
+    (mask quality checks such as holes and seams still apply). Every other declared class
+    must be detected on the trial panorama: it is the positive control that the model
+    answers at all when glass is not expected (UNKNOWN otherwise).
     """
     gates = []
     for g in DECLARED_GROUPS:
@@ -522,6 +525,12 @@ def declared_group_gates(m, settings, t):
         gates.append(check(f'{g}_not_expected', True, {'validated_fraction': fraction, 'note': note}))
         if iou is not None:
             gates.append(check(f'{g}_projection_consistency', iou >= t['min_pairwise_iou'], iou))
+    for g in settings['expected_classes']:
+        if g in DECLARED_GROUPS:
+            continue
+        seen = m['groups'][g]['candidate_fraction']
+        gates.append(check(f'{g}_detected', seen > 0, f'candidate fraction {seen} (declared by the scene)',
+                           unknown=seen == 0))
     return gates
 
 

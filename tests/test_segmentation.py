@@ -27,7 +27,8 @@ def erp_pixels(region):
 
 
 class FakeSegmenter:
-    """Window on blue pixels, mirror on red ones, plus masks the policy must reject."""
+    """Window on blue pixels, mirror on red ones, floor and wall on mid-grey pixels (lower and
+    upper half of the face), plus masks the policy must reject. Never answers 'furniture'."""
 
     def __init__(self, mode='normal'):
         self.mode, self.reported = mode, False
@@ -44,6 +45,11 @@ class FakeSegmenter:
             self.reported = True
         if red.any() and self.mode != 'single':
             out['mirror'].append((red, .8))
+        grey = (np.abs(a - 128) <= 2).all(-1)
+        half = np.arange(a.shape[0])[:, None] >= a.shape[0] // 2
+        for prompt, region in (('floor', grey & half), ('wall', grey & ~half)):
+            if region.any():
+                out[prompt].append((region, .8))
         tiny = np.zeros(a.shape[:2], bool)
         tiny[a.shape[0] // 2, a.shape[1] // 2] = True
         edge = np.zeros(a.shape[:2], bool)
@@ -288,6 +294,8 @@ class SegmentationTests(unittest.TestCase):
         names = {g['name']: g for g in gate['gates']}
         self.assertNotIn('glass_detected', names)
         self.assertEqual(names['glass_not_expected']['result'], 'PASS')
+        self.assertEqual(names['floor_detected']['result'], 'PASS')
+        self.assertEqual(names['wall_detected']['result'], 'PASS')
         self.assertEqual(masks['status'], 'ACCEPTED')
         self.assertEqual(masks['expected_classes'], ['floor', 'wall'])
         self.assertEqual(masks['multiview_panoramas'], {'glass': [], 'mirror': []})
@@ -300,6 +308,15 @@ class SegmentationTests(unittest.TestCase):
         self.assertIn('masked conservatively', names['glass_not_expected']['evidence']['note'])
         self.assertEqual(masks['status'], 'ACCEPTED')
         self.assertGreater(masks['panoramas'][0]['fractions']['glass'], 0)   # still excluded from geometry
+
+    def test_declared_class_never_detected_stays_unknown(self):
+        gate, masks = self.run_trial_and_all(self.plain_config(
+            'silent', {'expected_classes': ['floor', 'furniture']}))
+        self.assertEqual(gate['decision'], 'UNKNOWN')
+        names = {g['name']: g['result'] for g in gate['gates']}
+        self.assertEqual(names['floor_detected'], 'PASS')
+        self.assertEqual(names['furniture_detected'], 'UNKNOWN')
+        self.assertIsNone(masks)
 
     def test_scene_declaration_is_validated(self):
         for scene, message in (({'expected_classes': ['lamp']}, 'expected_classes'),

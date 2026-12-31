@@ -6,7 +6,6 @@ from ..storage import digest, read, write
 from . import POLICY, PROMPTS, scene_settings
 
 
-
 def trial_panorama(config, stems):
     """The scene's declared trial panorama, or the first panorama in file order."""
     declared = scene_settings(config)['trial_panorama']
@@ -15,6 +14,7 @@ def trial_panorama(config, stems):
     if declared not in stems:
         raise ValueError(f'scene.trial_panorama {declared} is not an input panorama')
     return declared
+
 
 def yaw(degrees):
     t = np.deg2rad(degrees)
