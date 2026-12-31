@@ -240,6 +240,98 @@ class SegmentationTests(unittest.TestCase):
         if not qualify()['found'].get('cuda_available'):
             self.assertFalse(qualify()['qualified'])
 
+    def plain_config(self, name, scene=None, glass=False):
+        """A two-panorama scene without mirror (and without glass unless asked)."""
+        folder = self.root / name
+        (folder / 'input').mkdir(parents=True)
+        for pano in ('a', 'b'):
+            erp = np.full((WIDTH // 2, WIDTH, 3), 128, np.uint8)
+            if glass:
+                erp[erp_pixels(GLASS)] = (0, 0, 255)
+            erp[-1, -1] = ord(pano)
+            Image.fromarray(erp).save(folder / f'input/{pano}.png')
+        config = {**read(self.config), 'input': 'input', 'output': 'runs'}
+        if scene is not None:
+            config['scene'] = scene
+        write(folder / 'config.json', config)
+        return folder / 'config.json'
+
+    def run_trial_and_all(self, config):
+        with Run(config, 'r').locked() as run:
+            faces = self.prepared(run)
+            self.segment(run, faces, faces['trial_panorama'])
+            try:
+                run.stage('seg_trial', stages.seg_trial, requires=('seg_faces',))
+            except RuntimeError:
+                pass
+            gate = read(run.path / 'segmentation/trial/trial_gate.json')
+            if gate['decision'] != 'PASS':
+                return gate, None
+            for pano in faces['panoramas']:
+                self.segment(run, faces, pano)
+            run.stage('auto_mask', stages.auto_mask, requires=('seg_trial',))
+            return gate, read(run.path / 'semantic_masks.json')
+
+    def test_undeclared_scene_without_glass_stays_unknown(self):
+        gate, masks = self.run_trial_and_all(self.plain_config('undeclared'))
+        self.assertEqual(gate['decision'], 'UNKNOWN')
+        self.assertEqual(gate['expected_classes'], ['glass', 'mirror'])
+        self.assertFalse(gate['expected_classes_declared'])
+        self.assertIn('glass_detected', {g['name'] for g in gate['gates'] if g['result'] == 'UNKNOWN'})
+        self.assertIsNone(masks)
+
+    def test_declared_scene_without_glass_or_mirror_is_accepted(self):
+        gate, masks = self.run_trial_and_all(self.plain_config(
+            'declared', {'expected_classes': ['floor', 'wall'], 'trial_panorama': 'b'}))
+        self.assertEqual(gate['panorama_id'], 'b')
+        self.assertEqual(gate['decision'], 'PASS', gate['gates'])
+        names = {g['name']: g for g in gate['gates']}
+        self.assertNotIn('glass_detected', names)
+        self.assertEqual(names['glass_not_expected']['result'], 'PASS')
+        self.assertEqual(masks['status'], 'ACCEPTED')
+        self.assertEqual(masks['expected_classes'], ['floor', 'wall'])
+        self.assertEqual(masks['multiview_panoramas'], {'glass': [], 'mirror': []})
+
+    def test_undeclared_glass_detection_passes_and_stays_masked(self):
+        gate, masks = self.run_trial_and_all(self.plain_config(
+            'surprise', {'expected_classes': ['floor']}, glass=True))
+        self.assertEqual(gate['decision'], 'PASS', gate['gates'])
+        names = {g['name']: g for g in gate['gates']}
+        self.assertIn('masked conservatively', names['glass_not_expected']['evidence']['note'])
+        self.assertEqual(masks['status'], 'ACCEPTED')
+        self.assertGreater(masks['panoramas'][0]['fractions']['glass'], 0)   # still excluded from geometry
+
+    def test_scene_declaration_is_validated(self):
+        for scene, message in (({'expected_classes': ['lamp']}, 'expected_classes'),
+                               ({'other': 1}, 'scene accepts'),
+                               ({'trial_panorama': 'z'}, 'not an input panorama')):
+            config = self.plain_config(f'bad-{len(message)}-{message[:5]}', scene)
+            with self.assertRaisesRegex(ValueError, message):
+                with Run(config, 'r').locked() as run:
+                    self.prepared(run)
+
+    def test_neighbor_check_is_lenient_only_for_undeclared_groups(self):
+        presence = lambda glass: {'glass': glass, 'mirror': False,
+                                  'glass_candidate': glass, 'mirror_candidate': False}
+        results = {'a': {'status': 'OK', 'presence': presence(True)},
+                   'b': {'status': 'OK', 'presence': presence(False)}}
+        declared = fusion.neighbor_checks(results, ['a', 'b'], {'expected_classes': ['glass', 'mirror']})
+        undeclared = fusion.neighbor_checks(results, ['a', 'b'], {'expected_classes': []})
+        self.assertEqual(declared['a'][0]['result'], 'FAIL')
+        self.assertEqual(undeclared['a'][0]['result'], 'PASS')
+
+    def test_diagnostic_partition_is_never_hard_coded(self):
+        class Plain:
+            config = {}
+            path = self.root
+            sources = [Path('x/R1.jpg')]
+
+            def require(self, name):
+                pass
+        write(self.root / 'gate_results.json', {'permissions': {'research_training': 'UNKNOWN'}})
+        stages.partition(Plain())
+        self.assertEqual(read(self.root / 'split.json')['status'], 'not_proposed')
+
     def test_masked_experiment_does_not_reuse_provisional_partition(self):
         class Masked:
             config = {'semantic_run': 'seg'}

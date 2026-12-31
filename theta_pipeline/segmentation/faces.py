@@ -3,8 +3,18 @@ import numpy as np
 from PIL import Image
 from ..geometry import project, rays
 from ..storage import digest, read, write
-from . import POLICY, PROMPTS, TRIAL_PANORAMA
+from . import POLICY, PROMPTS, scene_settings
 
+
+
+def trial_panorama(config, stems):
+    """The scene's declared trial panorama, or the first panorama in file order."""
+    declared = scene_settings(config)['trial_panorama']
+    if declared is None:
+        return stems[0]
+    if declared not in stems:
+        raise ValueError(f'scene.trial_panorama {declared} is not an input panorama')
+    return declared
 
 def yaw(degrees):
     t = np.deg2rad(degrees)
@@ -84,7 +94,7 @@ def prepare_faces(run, sfm_rotations):
         panoramas[pano] = {'source_sha256': capture[pano]['sha256'], 'faces': entry}
     manifest = run.path / 'segmentation/faces.json'
     write(manifest, {'schema_version': 1,
-                     'trial_panorama': TRIAL_PANORAMA if TRIAL_PANORAMA in stems else stems[0],
+                     'trial_panorama': trial_panorama(run.config, stems),
                      'face_size': size, 'hfov_deg': 90., 'prompts': list(PROMPTS),
                      'convention': 'rotation is R_face_from_panorama; x-right y-down z-forward',
                      'coverage': stats,

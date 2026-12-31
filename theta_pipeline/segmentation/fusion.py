@@ -15,7 +15,7 @@ import numpy as np
 import cv2
 from PIL import Image
 from ..storage import digest, now, read, write
-from . import GROUPS, LABELS, MODEL_ID, POLICY, PROMPTS
+from . import DECLARED_GROUPS, GROUPS, LABELS, MODEL_ID, POLICY, PROMPTS, expects, scene_settings
 from .provenance import code_digests, git_commit
 
 COLORS = {'no_inference': (40, 40, 40), 'dynamic': (230, 50, 200), 'mirror': (250, 210, 0),
@@ -336,10 +336,12 @@ def save_outputs(run, mask_dir, preview_dir, pano, decision, masks, size):
     return paths
 
 
-def neighbor_checks(results, order):
+def neighbor_checks(results, order, settings):
     """Glass/mirror presence agreement with adjacent captures (acquisition order).
 
     SfM poses are not used: masks must exist before the masked SfM run. Presence only.
+    For a group the scene does not declare, an isolated detection is recorded but does not
+    fail: its validated pixels are excluded from geometry like any glass or mirror.
     """
     fused = [p for p in order if results[p]['status'] in ('OK', 'PARTIAL')]
     checks = {}
@@ -352,10 +354,13 @@ def neighbor_checks(results, order):
                 continue
             present = results[pano]['presence'][group]
             agreeing = [p for p in peers if results[p]['presence'][f'{group}_candidate']]
-            entries.append(check(f'neighbor_{group}', not present or bool(agreeing),
+            declared = expects(settings, group)
+            entries.append(check(f'neighbor_{group}', not present or bool(agreeing) or not declared,
                                  {'neighbors': peers, 'present': present,
-                                  'neighbors_with_candidate': agreeing,
-                                  'note': 'adjacent captures by file order; presence only'}))
+                                  'neighbors_with_candidate': agreeing, 'expected_by_scene': declared,
+                                  'note': 'adjacent captures by file order; presence only'
+                                          + ('' if declared else '; not expected: an isolated detection '
+                                             'is masked conservatively and does not fail')}))
         checks[pano] = entries
     return checks
 
@@ -450,10 +455,12 @@ def write_manifests(run, folder, stems, results, prov, neighbors):
                                         for g in ('glass', 'mirror', 'dynamic', 'unknown_glass',
                                                   'unknown_reflective', 'no_inference')}})
     statuses = {r['status'] for r in results.values()}
-    multiview = {g: [p for p in stems if results[p].get('presence', {}).get(g)] for g in ('glass', 'mirror')}
+    settings = scene_settings(run.config)
+    multiview = {g: [p for p in stems if results[p].get('presence', {}).get(g)] for g in DECLARED_GROUPS}
+    # Multi-view presence is required only for the groups the scene declares.
     accepted = (statuses == {'OK'} and prov['model_and_code_hashed']
                 and all(p['checks_passed'] for p in panoramas)
-                and all(len(v) >= 2 for v in multiview.values()))
+                and all(len(v) >= 2 for g, v in multiview.items() if expects(settings, g)))
     # UNKNOWN (nothing could be decided) stays distinct from REJECTED (a control failed).
     status = 'UNKNOWN' if 'UNKNOWN' in statuses else 'ACCEPTED' if accepted else 'REJECTED'
     navigation = {'schema_version': 2, 'status': 'advisory', 'navigation_validated': False,
@@ -475,6 +482,8 @@ def write_manifests(run, folder, stems, results, prov, neighbors):
                 'prompts': list(PROMPTS), 'groups': {g: list(v) for g, v in GROUPS.items()},
                 'labels_legend': LABELS, 'policy': POLICY, 'error_policy': 'fail_closed_unknown',
                 'accepted_masks': accepted, 'panoramas': panoramas,
+                'expected_classes': settings['expected_classes'],
+                'expected_classes_declared': settings['declared'],
                 'multiview_panoramas': multiview, 'masks': records,
                 'next_action': ('Run a new SfM experiment with "semantic_run" in its config'
                                 if accepted else 'Inspect mask_consistency.json; '
@@ -489,10 +498,43 @@ def write_manifests(run, folder, stems, results, prov, neighbors):
     return manifest, paths
 
 
+def declared_group_gates(m, settings, t):
+    """Trial gates for glass and mirror, according to the scene declaration.
+
+    Declared glass: no detection proves nothing (UNKNOWN). Declared mirror: projection
+    consistency is required when a mirror is seen. Undeclared group: absence passes;
+    a detection passes with a note, since its validated pixels are masked anyway.
+    """
+    gates = []
+    for g in DECLARED_GROUPS:
+        fraction = m['groups'][g]['validated_fraction']
+        iou = m['groups'][g]['pairwise_iou']
+        if expects(settings, g):
+            if g == 'glass':
+                # No glass detected is not a failure of the model, but it proves nothing either.
+                gates.append(check('glass_detected', fraction > 0, f'validated glass fraction {fraction}',
+                                   unknown=fraction == 0))
+            gates.append(check(f'{g}_projection_consistency', (iou or 0) >= t['min_pairwise_iou'], iou,
+                               unknown=iou is None))
+            continue
+        note = ('not expected by the scene and not detected' if fraction == 0 else
+                'not expected by the scene but detected: validated pixels are masked conservatively')
+        gates.append(check(f'{g}_not_expected', True, {'validated_fraction': fraction, 'note': note}))
+        if iou is not None:
+            gates.append(check(f'{g}_projection_consistency', iou >= t['min_pairwise_iou'], iou))
+    return gates
+
+
+def nonblocking_gates(settings):
+    names = {'mirror_projection_consistency'}
+    return names | {f'{g}_projection_consistency' for g in DECLARED_GROUPS if not expects(settings, g)}
+
+
 def trial(run):
     """Fuse the trial panorama and decide whether segmentation may extend to all panoramas."""
     run.require('seg_faces')
     pano = read(run.path / 'segmentation/faces.json')['trial_panorama']
+    settings = scene_settings(run.config)
     folder = run.path / 'segmentation/trial'
     faces, results, outputs = process(run, [pano], folder, folder / 'semantic_masks_preview')
     result = results[pano]
@@ -512,27 +554,24 @@ def trial(run):
     else:
         m = result['metrics']
         failed = sum(f['status'] != 'ok' for f in result['raw']['faces'])
-        glass = m['groups']['glass']['validated_fraction']
         gates = [
             check('faces_processed', failed <= t['max_failed_faces'], f'{failed} failed faces'),
             check('two_view_coverage', m['two_view_coverage'] >= t['min_two_view_coverage'],
                   m['two_view_coverage']),
             check('unknown_fraction', m['unknown_fraction'] <= t['max_unknown_fraction'],
                   m['unknown_fraction']),
-            # No glass detected is not a failure of the model, but it proves nothing either.
-            check('glass_detected', glass > 0, f'validated glass fraction {glass}', unknown=glass == 0),
-            *[check(f'{g}_projection_consistency',
-                    (m['groups'][g]['pairwise_iou'] or 0) >= t['min_pairwise_iou'],
-                    m['groups'][g]['pairwise_iou'], unknown=m['groups'][g]['pairwise_iou'] is None)
-              for g in ('glass', 'mirror')],
+            *declared_group_gates(m, settings, t),
             *[c for c in result['checks'] if c['name'] != 'mask_rejection'],
         ]
     gates.append(check('model_and_code_hashed', prov['model_and_code_hashed'], prov['requirement']))
-    # A mirror outside the trial view is not an error; it stays UNKNOWN, not FAIL.
-    blocking = [g for g in gates if g['name'] != 'mirror_projection_consistency']
+    # A mirror outside the trial view is not an error; it stays UNKNOWN, not FAIL. Projection
+    # consistency of a group the scene does not declare is recorded, never blocking.
+    blocking = [g for g in gates if g['name'] not in nonblocking_gates(settings)]
     decision = ('FAIL' if any(g['result'] == 'FAIL' for g in blocking) else
                 'PASS' if all(g['result'] == 'PASS' for g in blocking) else 'UNKNOWN')
     write(gate_path, {'schema_version': 2, 'panorama_id': pano, 'decision': decision,
+                      'expected_classes': settings['expected_classes'],
+                      'expected_classes_declared': settings['declared'],
                       'policy_version': POLICY['version'], 'calibrated': POLICY['calibrated'],
                       'semantic_status': manifest['status'], 'gates': gates, 'metrics': m,
                       'git_commit': prov['git_commit'], 'checkpoint_sha256': prov['checkpoint_sha256'],
@@ -549,7 +588,7 @@ def all_panoramas(run):
     faces, results, outputs = process(run, stems, run.path / 'segmentation/fused',
                                       run.path / 'semantic_masks_preview')
     prov = provenance(run, faces, results)
-    neighbors = neighbor_checks(results, stems)
+    neighbors = neighbor_checks(results, stems, scene_settings(run.config))
     manifest, paths = write_manifests(run, run.path, stems, results, prov, neighbors)
     if manifest['status'] == 'UNKNOWN':
         unknown = [p['panorama_id'] for p in manifest['panoramas'] if p['status'] == 'UNKNOWN']

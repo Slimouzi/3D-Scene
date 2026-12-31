@@ -13,10 +13,19 @@
   "semantic_run": "casiers-sam3-001",
   "sfm_run": "casiers-masked-001",
   "split": {
-    "test_fraction": 0.15,
-    "validation_fraction": 0.1,
     "neighbors_k": 4,
     "min_train_neighbors": 2,
-    "expected_partition_sha256": null
+    "expected_partition_sha256": null,
+    "train_count": 8,
+    "validation_count": 2,
+    "test_count": 1
+  },
+  "scene": {
+    "expected_classes": [
+      "floor",
+      "furniture",
+      "wall"
+    ],
+    "trial_panorama": "R0010019"
   }
 }

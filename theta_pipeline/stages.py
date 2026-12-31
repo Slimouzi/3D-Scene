@@ -376,7 +376,7 @@ def report(run):
     draw.text((80, 30), 'Diagnostic poses: centres (rouge) et nuage sparse (gris)', fill='#1d252c')
     draw.text((80, 55), 'Projection X/Z du repere de reconstruction; echelle arbitraire', fill='#4d5961')
     canvas.save(visualization)
-    text = ['# Diagnostic initial du salon', '', f"Décision : **{q['decision']}**. J1 non validé.",
+    text = [f'# Diagnostic initial — {run.path.name}', '', f"Décision : **{q['decision']}**. J1 non validé.",
             f"Panoramas recalés : {q['registered_unique_panoramas']}/{q['input_panoramas']}.", '',
             '| Composante | Panoramas | Points 3D | Résidu médian (px) | Angle médian maximal |',
             '|---|---:|---:|---:|---:|']
@@ -394,40 +394,18 @@ def report(run):
 
 
 def partition(run):
+    """No partition is proposed by a diagnostic run: only an AUTO-05 split experiment
+    (action split, split.py) proposes and freezes one, for any scene."""
     run.require('diagnose')
     run.require('auto_gates')
     gates = read(run.path / 'gate_results.json')
-    if run.config.get('semantic_run'):
-        # A masked SfM experiment must not inherit the provisional pre-mask partition.
-        path = run.path / 'split.json'
-        write(path, {'schema_version': 1, 'status': 'not_proposed', 'unit': 'panorama',
-                     'train': None, 'validation': None, 'test': None,
-                     'reason': 'Deterministic spatial partition (AUTO-05) not implemented; '
-                               'the provisional pre-mask split is not reused',
-                     'research_training': gates['permissions']['research_training'],
-                     'proposed_at': None, 'frozen_at': None})
-        return [path]
-    expected = [p.stem for p in run.sources]
-    proposed = {'train': ['R0010004', 'R0010005', 'R0010006', 'R0010008', 'R0010009',
-                          'R0010010', 'R0010012', 'R0010013', 'R0010015', 'R0010016'],
-                'validation': ['R0010011'], 'test': ['R0010007', 'R0010014']}
-    assigned = [p for values in proposed.values() for p in values]
-    if sorted(assigned) != sorted(expected):
-        raise RuntimeError('Proposed panorama partition does not cover the input exactly')
-    quality = read(run.path / 'quality.json')
-    # This hard-coded pre-mask proposal is never frozen: only AUTO-05 (split.py) freezes.
-    can_freeze = False
-    split = {'schema_version': 1, 'status': 'frozen' if can_freeze else 'provisional', 'unit': 'panorama',
-             'protocol': 'strict_holdout', 'poses': 'exploratory_all_input',
-             'train': proposed['train'], 'validation': proposed['validation'],
-             'test': proposed['test'],
-             'justification': 'Initial R&D proposal, superseded by the AUTO-05 split experiment',
-             'spatial_review_required': False,
-             'navigation_validated': quality['center_path']['navigation_validated'],
-             'proposed_at': now(), 'frozen_at': now() if can_freeze else None,
-             'freeze_reason': 'Not frozen: only an AUTO-05 split experiment can freeze a partition'}
     path = run.path / 'split.json'
-    write(path, split)
+    write(path, {'schema_version': 1, 'status': 'not_proposed', 'unit': 'panorama',
+                 'train': None, 'validation': None, 'test': None,
+                 'reason': 'Diagnostic runs propose no partition: use an AUTO-05 split experiment '
+                           '(action split) on a masked SfM run',
+                 'research_training': gates['permissions']['research_training'],
+                 'proposed_at': None, 'frozen_at': None})
     return [path]
 
 
@@ -476,6 +454,9 @@ def semantic_gates(run, masks, quality):
                 for n in names]
     processed = [p for p in masks['panoramas'] if p['status'] == 'OK']
     multiview = masks['multiview_panoramas']
+    # Runs segmented before scene declarations expected both glass and mirror.
+    expected = masks.get('expected_classes', ['glass', 'mirror'])
+    required = {g: v for g, v in multiview.items() if g in expected}
     navigation = read(run.path / 'navigation_constraints.json')
     # Recorded, not validated: guided/free navigation permissions stay UNKNOWN.
     propagated = ({p['panorama_id'] for p in navigation['panoramas']
@@ -486,8 +467,9 @@ def semantic_gates(run, masks, quality):
     return [
         {'name': names[0], 'result': 'PASS' if len(processed) == quality['input_panoramas'] else 'FAIL',
          'evidence': f"{len(processed)}/{quality['input_panoramas']} panoramas segmented without failure"},
-        {'name': names[1], 'result': 'PASS' if all(len(v) >= 2 for v in multiview.values()) else 'FAIL',
-         'evidence': {g: f'{len(v)} panoramas' for g, v in multiview.items()}},
+        {'name': names[1], 'result': 'PASS' if all(len(v) >= 2 for v in required.values()) else 'FAIL',
+         'evidence': {g: f'{len(v)} panoramas' + ('' if g in expected else ', not expected by the scene')
+                      for g, v in multiview.items()}},
         {'name': names[2], 'result': 'PASS' if propagated == {p.stem for p in run.sources} else 'FAIL',
          'evidence': f"advisory constraints, consumed_by={navigation['consumed_by']}; "
                      'navigation not validated'},

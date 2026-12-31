@@ -4,7 +4,6 @@ This module is imported by both environments: keep it free of cv2, pycolmap and 
 GPU inference lives in `sam3_segmenter` / `__main__`; CPU fusion lives in `fusion`.
 """
 MODEL_ID = 'facebook/sam3'
-TRIAL_PANORAMA = 'R0010004'
 
 PROMPTS = ('window', 'glass window', 'sliding glass door', 'large glass pane',
            'window frame', 'mirror', 'reflection', 'floor', 'wall', 'furniture',
@@ -53,6 +52,32 @@ POLICY = {
 LABELS = {'other': 0, 'no_inference': 1, 'dynamic': 2, 'mirror': 3, 'glass': 4,
           'unknown_glass': 5, 'unknown_reflective': 6, 'window_frame': 7,
           'floor': 8, 'wall': 9, 'furniture': 10}
+
+
+# Groups whose absence is evidence only if the scene declares them. A scene config lists
+# the classes it expects ("scene": {"expected_classes": [...]}); without a declaration,
+# glass and mirror are expected, so their absence stays UNKNOWN (fail closed).
+DECLARED_GROUPS = ('glass', 'mirror')
+SCENE_KEYS = {'expected_classes', 'trial_panorama'}
+
+
+def scene_settings(config):
+    """Validated scene declaration: expected classes and trial panorama (or None)."""
+    scene = config.get('scene') or {}
+    if not isinstance(scene, dict) or set(scene) - SCENE_KEYS:
+        raise ValueError(f'scene accepts only {sorted(SCENE_KEYS)}')
+    declared = 'expected_classes' in scene
+    expected = scene.get('expected_classes', list(DECLARED_GROUPS))
+    if not isinstance(expected, list) or set(expected) - set(GROUPS):
+        raise ValueError(f'scene.expected_classes must be a list of {sorted(GROUPS)}')
+    trial = scene.get('trial_panorama')
+    if trial is not None and not isinstance(trial, str):
+        raise ValueError('scene.trial_panorama must be a panorama id')
+    return {'expected_classes': sorted(set(expected)), 'declared': declared, 'trial_panorama': trial}
+
+
+def expects(settings, group):
+    return group in settings['expected_classes']
 
 
 def slug(prompt):

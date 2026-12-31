@@ -48,9 +48,11 @@ class Run:
         self.config = read(config_path)
         allowed = {'schema_version', 'kind', 'input', 'output', 'erp_width', 'num_threads',
                    'seed', 'max_features', 'mapping_max_seconds', 'masks', 'auto_mask_backend',
-                   'semantic_run', 'sfm_run', 'split', 'split_run'}
+                   'semantic_run', 'sfm_run', 'split', 'split_run', 'scene'}
         if set(self.config) - allowed:
             raise ValueError(f'Unknown config keys: {set(self.config) - allowed}')
+        from .segmentation import scene_settings
+        scene_settings(self.config)
         if self.config.get('kind') != 'diagnostic':
             raise ValueError('Only diagnostic runs implemented; no benchmark claims allowed')
         if self.config.get('schema_version') != 1:

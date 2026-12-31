@@ -35,6 +35,8 @@ METHOD = 'auto05-hull-maxmin-v1'
 DEFAULTS = {'test_fraction': 0.15, 'validation_fraction': 0.10, 'neighbors_k': 4,
             'min_train_neighbors': 2, 'min_train_panoramas': 3, 'max_combinations': 200_000,
             'expected_partition_sha256': None,
+            # Explicit station counts; when given they replace the fractions (all three or none).
+            'train_count': None, 'validation_count': None, 'test_count': None,
             # Extension of a frozen split (method auto05-extend-validation-v1); unused when base_split_run is None.
             'base_split_run': None, 'base_partition_sha256': None, 'fixed_test': None, 'add_validation': 0}
 METHOD_EXTEND = 'auto05-extend-validation-v1'
@@ -136,15 +138,30 @@ def admissible(held, ids, xy, edges, p):
     return reasons
 
 
+def held_out_counts(n, p):
+    """(test, validation, problem): explicit counts if configured, else fractions of n."""
+    counts = [p['train_count'], p['validation_count'], p['test_count']]
+    if all(c is None for c in counts):
+        return max(1, round(p['test_fraction'] * n)), max(1, round(p['validation_fraction'] * n)), None
+    if any(c is None for c in counts) or any(not isinstance(c, int) or c < 1 for c in counts):
+        raise ValueError('train_count, validation_count and test_count: all three positive integers, or none')
+    if sum(counts) != n:
+        return p['test_count'], p['validation_count'], (
+            f'{n} panoramas, but counts train {counts[0]} + validation {counts[1]} + test {counts[2]} '
+            f'= {sum(counts)}')
+    return p['test_count'], p['validation_count'], None
+
+
 def propose(centers, edges, p):
     """Deterministic partition, or status UNKNOWN with reasons. Pure function."""
     ids = sorted(centers)
     edges = {tuple(sorted(e)) for e in edges}
     n = len(ids)
-    n_test = max(1, round(p['test_fraction'] * n))
-    n_val = max(1, round(p['validation_fraction'] * n))
+    n_test, n_val, problem = held_out_counts(n, p)
     base = {'method': METHOD, 'parameters': p, 'panoramas': ids,
             'counts': {'train': n - n_test - n_val, 'validation': n_val, 'test': n_test}}
+    if problem:
+        return {**base, 'status': 'unknown', 'reasons': [problem]}
     if n - n_test - n_val < p['min_train_panoramas']:
         return {**base, 'status': 'unknown', 'reasons': [f'{n} panoramas: too few for three sets']}
     xy = plane(centers)

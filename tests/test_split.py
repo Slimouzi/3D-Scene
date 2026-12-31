@@ -391,6 +391,36 @@ class ExtendValidationTests(unittest.TestCase):
         checks = {c['name']: c['result'] for c in split.extension_checks(self.base, changed_test, self.p)}
         self.assertEqual(checks['test_fixed'], 'FAIL')
 
+    def test_explicit_counts_replace_fractions(self):
+        p = {**split.DEFAULTS, 'train_count': 10, 'validation_count': 2, 'test_count': 1}
+        result = split.propose(CENTERS, self.edges, p)
+        self.assertEqual(result['status'], 'proposed')
+        self.assertEqual(result['counts'], {'train': 10, 'validation': 2, 'test': 1})
+        self.assertEqual((len(result['train']), len(result['validation']), len(result['test'])), (10, 2, 1))
+        self.assertEqual(split.held_out_counts(13, split.DEFAULTS), (2, 1, None))   # fractions unchanged
+
+    def test_counts_must_match_the_panoramas(self):
+        wrong = {**split.DEFAULTS, 'train_count': 8, 'validation_count': 2, 'test_count': 1}
+        result = split.propose(CENTERS, self.edges, wrong)
+        self.assertEqual(result['status'], 'unknown')
+        self.assertIn('13 panoramas', result['reasons'][0])
+        with self.assertRaisesRegex(ValueError, 'all three'):
+            split.propose(CENTERS, self.edges, {**split.DEFAULTS, 'test_count': 1})
+
+    def test_casiers_configs(self):
+        root = Path(__file__).resolve().parents[1] / 'configs'
+        import json
+        c = json.loads((root / 'casiers-split.json').read_text())
+        self.assertEqual({k: c['split'][k] for k in ('train_count', 'validation_count', 'test_count')},
+                         {'train_count': 8, 'validation_count': 2, 'test_count': 1})
+        self.assertEqual(split.parameters(c)['test_fraction'], split.DEFAULTS['test_fraction'])
+        for name in ('casiers-sam3', 'casiers-masked', 'casiers-split'):
+            scene = json.loads((root / f'{name}.json').read_text())['scene']
+            self.assertEqual(scene, {'expected_classes': ['floor', 'furniture', 'wall'],
+                                     'trial_panorama': 'R0010019'})
+        stations = (root / 'casiers-statique.inputs.sha256').read_text().split()[1::2]
+        self.assertEqual(len(stations), 11)
+
     def test_versioned_configs(self):
         root = Path(__file__).resolve().parents[1] / 'configs'
         import json
