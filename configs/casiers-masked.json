@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "diagnostic",
-  "input": "../Input/Casiers ski",
+  "input": "../Input/Casiers ski statique",
   "output": "../Output/runs",
   "erp_width": 4096,
   "num_threads": 4,
