@@ -139,6 +139,21 @@ THETA_GSPLAT_GPU=1 .venv-gsplat/bin/python -m unittest -v tests.test_gsplat_loss
   --prep Output/runs/salon-gsplat-006 --config configs/gsplat-l4-short.json
 ```
 
+## Témoin consultable : export PLY et page Three.js + Spark
+
+Après un entraînement terminé, sur la VM (environnement gsplat, torch requis pour lire le checkpoint) :
+
+```sh
+.venv-gsplat/bin/python -m theta_pipeline.gsplat_export --prep Output/runs/<prep> --config configs/gsplat-<nom>.json
+# Mac : rapatrier le dossier export/<nom>-<checkpoint>/, puis
+cd <dossier exporté> && python3 -m http.server 8000      # ouvrir http://localhost:8000
+```
+
+- Checkpoint sélectionné sur la validation par défaut (`--checkpoint` pour un autre), lu sans modification (empreinte vérifiée avant et après). Un export existant n’est jamais écrasé.
+- `scene.ply` : format 3DGS standard (opacité en logit, échelles en log, quaternions w x y z normalisés, harmoniques sphériques du degré actif, coefficients `f_rest` par canal). Paramètre non fini : export refusé.
+- `scene.json` : stations des panoramas d’entraînement (face d’horizon, caméra vers monde, axes OpenCV) et direction verticale (moyenne des axes −y des faces d’horizon). Test jamais ouvert.
+- `index.html` (copie de `viewer/index.html`) : Three.js 0.187.0 et Spark 2.4.0 épinglés, état de chargement, stations précédente / suivante, retour au départ. Scène dans le repère de reconstruction, sans échelle métrique. Pas encore de panorama de repli. C’est un témoin de recherche, pas une livraison.
+
 ## VEI-01 : erreurs près du raccord des deux objectifs (CPU, lecture seule)
 
 Question de la [veille du 8 décembre](<R&D/04_Veille_2026-12-08.md>) : les erreurs sont-elles plus fortes près de la ligne où la Z1 raccorde ses deux fisheyes ? L’outil lit une préparation gsplat, et éventuellement une inspection v2 existante. Il n’ouvre pas le test et ne modifie rien. Il écrit dans `<prep>/inspection/stitch_seam/attempt-NNN/` : `stitch_seam.md`, `stitch_seam.json` et `overlays/`.
